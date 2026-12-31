@@ -1476,6 +1476,22 @@
       // =========================================================================
       // 8. YOUTUBE IFRAME API (Pre-initialized on page load)
       // =========================================================================
+      function disableCaptions(player) {
+        if (!player) return;
+        try {
+          if (typeof player.unloadModule === 'function') {
+            player.unloadModule('captions');
+            player.unloadModule('cc');
+          }
+        } catch (e) {}
+        try {
+          if (typeof player.setOption === 'function') {
+            player.setOption('captions', 'track', {});
+            player.setOption('cc', 'track', {});
+          }
+        } catch (e) {}
+      }
+
       function loadYouTubeAPI() {
         if (window.YT && window.YT.Player) {
           initYouTubePlayer();
@@ -1514,6 +1530,7 @@
           fs: 0,
           modestbranding: 1,
           rel: 0,
+          cc_load_policy: 0,
           iv_load_policy: 3,
           playsinline: 1,
           enablejsapi: 1
@@ -1529,8 +1546,9 @@
           videoId: settings.videoId,
           playerVars,
           events: {
-            onReady: () => {
+            onReady: (event) => {
               isPlayerReady = true;
+              disableCaptions(event.target);
               hideErrorBanner();
               if (pendingPlay && sourceMode === 'youtube') {
                 pendingPlay = false;
@@ -1538,11 +1556,18 @@
                 beginPlaybackNow();
               }
             },
+            onApiChange: (event) => {
+              disableCaptions(event.target);
+            },
             onStateChange: (event) => {
               if (sourceMode !== 'youtube') return;
+              if (event.data === YT.PlayerState.PLAYING || event.data === YT.PlayerState.BUFFERING) {
+                disableCaptions(event.target);
+              }
               if (event.data === YT.PlayerState.PLAYING) {
                 stopWatchdog();
                 unblockOverlay.classList.remove('visible');
+                setTimeout(() => disableCaptions(event.target), 500);
               } else if (event.data === YT.PlayerState.ENDED) {
                 handleSongEnded();
               }
@@ -1998,6 +2023,18 @@
         showToast('Local video ready');
       });
 
+      function disableLocalCaptions() {
+        try {
+          if (localVideo && localVideo.textTracks) {
+            for (let i = 0; i < localVideo.textTracks.length; i++) {
+              localVideo.textTracks[i].mode = 'disabled';
+            }
+          }
+        } catch (e) {}
+      }
+
+      localVideo.addEventListener('loadedmetadata', disableLocalCaptions);
+      localVideo.addEventListener('play', disableLocalCaptions);
       localVideo.addEventListener('ended', handleSongEnded);
 
       closeSettingsBtn.addEventListener('click', closeSettings);
