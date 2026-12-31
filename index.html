@@ -1,0 +1,1194 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mr Tumble's Hokey Cokey — Eye-Gaze Game</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: #070a12;
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #f8fafc;
+      user-select: none;
+    }
+
+    /* Full-viewport video stage */
+    #stage {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      background: #070a12;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Video containers */
+    #yt-container, #local-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    #yt-container iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+
+    #local-video {
+      object-fit: contain;
+      background: #000;
+      display: none;
+    }
+
+    /* Transparent click-shield during playback to prevent accidental gaze clicks on YouTube UI */
+    #click-shield {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      background: transparent;
+      cursor: default;
+    }
+
+    /* Darkened overlay when paused */
+    #pause-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      background: rgba(5, 8, 16, 0.76);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      display: flex;
+      align-items: center;
+      padding: 4vw;
+      opacity: 1;
+      transition: opacity 0.25s ease;
+    }
+
+    #pause-overlay.hidden-overlay {
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    #pause-overlay.pos-left {
+      justify-content: flex-start;
+      padding-left: clamp(24px, 8vw, 120px);
+    }
+
+    #pause-overlay.pos-right {
+      justify-content: flex-end;
+      padding-right: clamp(24px, 8vw, 120px);
+    }
+
+    /* Giant Eye-Gaze Play Button */
+    .gaze-btn-wrapper {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--btn-size, 260px);
+      height: var(--btn-size, 260px);
+      max-width: 72vw;
+      max-height: 72vw;
+      cursor: pointer;
+      border-radius: 9999px;
+      transition: transform 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    .gaze-btn-wrapper:hover {
+      transform: scale(1.04);
+    }
+
+    .gaze-btn-wrapper.activating {
+      animation: activateBurst 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes activateBurst {
+      0% { transform: scale(1.04); filter: brightness(1); }
+      45% { transform: scale(1.18); filter: brightness(1.3); }
+      100% { transform: scale(0.85); opacity: 0; }
+    }
+
+    /* Gentle breathing pulse when idle */
+    @keyframes idlePulse {
+      0%, 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55), 0 18px 45px rgba(0, 0, 0, 0.65); }
+      50% { box-shadow: 0 0 0 22px rgba(34, 197, 94, 0), 0 18px 45px rgba(0, 0, 0, 0.65); }
+    }
+
+    #gaze-play-btn {
+      width: 84%;
+      height: 84%;
+      border-radius: 9999px;
+      border: 6px solid #bbf7d0;
+      background: radial-gradient(circle at 35% 30%, #4ade80 0%, #22c55e 55%, #16a34a 100%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      outline: none;
+      animation: idlePulse 2.4s infinite ease-in-out;
+      transition: background 0.15s ease, transform 0.15s ease;
+    }
+
+    #gaze-play-btn:active {
+      transform: scale(0.95);
+    }
+
+    #gaze-play-btn svg {
+      width: 46%;
+      height: 46%;
+      margin-left: 7%;
+      fill: #ffffff;
+      filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.3));
+    }
+
+    /* Dwell SVG Progress Ring */
+    #dwell-ring-svg {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      transform: rotate(-90deg);
+      pointer-events: none;
+    }
+
+    #dwell-ring-bg {
+      fill: none;
+      stroke: rgba(255, 255, 255, 0.15);
+      stroke-width: 10;
+    }
+
+    #dwell-ring-progress {
+      fill: none;
+      stroke: #facc15;
+      stroke-width: 12;
+      stroke-linecap: round;
+      filter: drop-shadow(0 0 10px rgba(250, 204, 21, 0.85));
+    }
+
+    /* Subtle Caregiver Gear Button (click-only, never dwell-activated) */
+    #settings-toggle-btn {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      z-index: 40;
+      width: 44px;
+      height: 44px;
+      border-radius: 12px;
+      background: rgba(15, 23, 42, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      color: rgba(255, 255, 255, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(8px);
+      transition: all 0.2s ease;
+    }
+
+    #settings-toggle-btn:hover {
+      background: rgba(30, 41, 59, 0.92);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+
+    /* Caregiver Settings Drawer */
+    #settings-drawer {
+      position: fixed;
+      top: 0;
+      right: 0;
+      height: 100vh;
+      width: min(420px, 92vw);
+      z-index: 50;
+      background: #0f172a;
+      border-left: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: -20px 0 50px rgba(0, 0, 0, 0.7);
+      transform: translateX(100%);
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      display: flex;
+      flex-direction: column;
+    }
+
+    #settings-drawer.open {
+      transform: translateX(0);
+    }
+
+    #drawer-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 45;
+      background: rgba(0, 0, 0, 0.55);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease;
+    }
+
+    #drawer-backdrop.open {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    /* Custom scrollbar for drawer */
+    .drawer-scroll::-webkit-scrollbar {
+      width: 6px;
+    }
+    .drawer-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .drawer-scroll::-webkit-scrollbar-thumb {
+      background: rgba(148, 163, 184, 0.3);
+      border-radius: 9999px;
+    }
+
+    /* Toast notification */
+    #toast {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      z-index: 60;
+      background: rgba(15, 23, 42, 0.95);
+      border: 1px solid rgba(74, 222, 128, 0.4);
+      color: #f8fafc;
+      padding: 10px 18px;
+      border-radius: 9999px;
+      font-size: 0.875rem;
+      font-weight: 500;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <!-- Main Full-Viewport Stage -->
+  <div id="stage">
+    <!-- YouTube Player Container -->
+    <div id="yt-container">
+      <div id="yt-player"></div>
+    </div>
+
+    <!-- Offline Local Video Fallback -->
+    <video id="local-video" playsinline></video>
+
+    <!-- Click-Shield during active playback -->
+    <div id="click-shield" aria-hidden="true"></div>
+
+    <!-- YouTube Error / Offline Fallback Banner -->
+    <div id="error-banner" class="hidden absolute inset-0 z-30 bg-slate-950/90 flex items-center justify-center p-6">
+      <div class="max-w-md w-full bg-slate-900 border border-slate-700 rounded-2xl p-6 text-center shadow-2xl">
+        <div class="w-14 h-14 mx-auto mb-4 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center">
+          <svg class="w-8 h-8" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/>
+          </svg>
+        </div>
+        <h2 class="text-xl font-bold text-white mb-2">YouTube Video Unavailable</h2>
+        <p id="error-message" class="text-slate-300 text-sm mb-5 leading-relaxed">
+          The YouTube video could not be loaded (this can happen if you are offline or if embedding is restricted on this network).
+        </p>
+        <div class="flex flex-col sm:flex-row gap-3 justify-center">
+          <button id="error-open-settings" class="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm transition cursor-pointer">
+            Load Local Video File
+          </button>
+          <button id="error-retry-yt" class="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold text-sm transition cursor-pointer">
+            Retry YouTube
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Paused Overlay with Giant Eye-Gaze Play Button -->
+    <div id="pause-overlay" class="pos-left" role="dialog" aria-label="Play video">
+      <div id="gaze-btn-wrapper" class="gaze-btn-wrapper">
+        <!-- SVG Dwell Progress Ring -->
+        <svg id="dwell-ring-svg" viewBox="0 0 260 260" aria-hidden="true">
+          <circle id="dwell-ring-bg" cx="130" cy="130" r="120" />
+          <circle id="dwell-ring-progress" cx="130" cy="130" r="120" />
+        </svg>
+        <!-- Giant Green Play Button -->
+        <button id="gaze-play-btn" type="button" aria-label="Play">
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <polygon points="22,12 88,50 22,88" stroke="#ffffff" stroke-width="6" stroke-linejoin="round" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Subtle Caregiver Gear Button (Click-only) -->
+  <button id="settings-toggle-btn" type="button" title="Caregiver Settings (S)" aria-label="Open Caregiver Settings">
+    <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+      <path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/>
+      <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/>
+    </svg>
+  </button>
+
+  <!-- Drawer Backdrop -->
+  <div id="drawer-backdrop"></div>
+
+  <!-- Caregiver Settings Drawer -->
+  <aside id="settings-drawer" aria-label="Caregiver Settings">
+    <!-- Drawer Header -->
+    <div class="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+      <div>
+        <h2 class="text-lg font-bold text-white">Caregiver Settings</h2>
+        <p class="text-xs text-slate-400">Shortcuts: <kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-300">S</kbd> Settings &bull; <kbd class="px-1.5 py-0.5 bg-slate-800 rounded text-slate-300">M</kbd> Mark Pause</p>
+      </div>
+      <button id="close-settings-btn" type="button" class="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer" aria-label="Close Settings">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Drawer Body -->
+    <div class="flex-1 overflow-y-auto drawer-scroll p-5 space-y-6">
+      <!-- Quick Playback Actions -->
+      <div class="grid grid-cols-2 gap-3">
+        <button id="restart-video-btn" type="button" class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-sm font-semibold transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+          </svg>
+          Restart Video
+        </button>
+        <button id="mark-time-btn" type="button" class="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 text-emerald-300 text-sm font-semibold transition cursor-pointer">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/>
+          </svg>
+          Mark Current Time
+        </button>
+      </div>
+
+      <!-- Eye-Gaze Dwell Time -->
+      <section class="space-y-2.5">
+        <div class="flex items-center justify-between">
+          <label for="dwell-slider" class="text-sm font-semibold text-slate-200">Hover Dwell Time</label>
+          <span id="dwell-value-label" class="text-xs font-bold px-2.5 py-1 rounded-full bg-amber-500/20 text-amber-300">1.0s</span>
+        </div>
+        <input id="dwell-slider" type="range" min="0" max="6" step="1" value="3" class="w-full accent-emerald-500 cursor-pointer" />
+        <div class="flex justify-between text-[11px] text-slate-400">
+          <span>Off</span>
+          <span>0.5s</span>
+          <span>0.8s</span>
+          <span>1.0s</span>
+          <span>1.5s</span>
+          <span>2.0s</span>
+          <span>2.5s</span>
+        </div>
+        <p class="text-xs text-slate-400">Set to <strong>Off</strong> if your eye-tracker already uses OS dwell-click.</p>
+      </section>
+
+      <!-- Button Placement -->
+      <section class="space-y-2">
+        <label for="placement-select" class="block text-sm font-semibold text-slate-200">Button Placement</label>
+        <select id="placement-select" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500 cursor-pointer">
+          <option value="random">Random (Left / Right, max 2 in a row)</option>
+          <option value="alternating">Strictly Alternating (Left then Right)</option>
+          <option value="left">Left Side Only</option>
+          <option value="right">Right Side Only</option>
+        </select>
+      </section>
+
+      <!-- Button Size & Sound -->
+      <section class="grid grid-cols-2 gap-4">
+        <div class="space-y-2">
+          <label for="size-select" class="block text-sm font-semibold text-slate-200">Button Size</label>
+          <select id="size-select" class="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2.5 text-sm text-white focus:outline-none focus:border-emerald-500 cursor-pointer">
+            <option value="large">Large (240px)</option>
+            <option value="xlarge">Extra Large (300px)</option>
+          </select>
+        </div>
+        <div class="space-y-2">
+          <span class="block text-sm font-semibold text-slate-200">Activation Chime</span>
+          <label class="flex items-center justify-between bg-slate-800 border border-slate-700 rounded-xl px-3.5 py-2.5 cursor-pointer">
+            <span class="text-sm text-slate-200">Sound</span>
+            <input id="sound-toggle" type="checkbox" checked class="w-4 h-4 accent-emerald-500 cursor-pointer" />
+          </label>
+        </div>
+      </section>
+
+      <!-- Pause Timestamps -->
+      <section class="space-y-3 pt-2 border-t border-slate-800">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-semibold text-slate-200">Pause Timestamps (Pre-Chorus)</h3>
+          <span id="current-time-badge" class="text-xs font-mono text-slate-400">0:00</span>
+        </div>
+
+        <div id="timestamps-list" class="flex flex-wrap gap-2">
+          <!-- Populated dynamically -->
+        </div>
+
+        <div class="flex gap-2">
+          <input id="add-timestamp-input" type="text" placeholder="Seconds or mm:ss (e.g. 49 or 1:16)" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500" />
+          <button id="add-timestamp-btn" type="button" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold transition cursor-pointer">
+            Add
+          </button>
+        </div>
+      </section>
+
+      <!-- Video Source Switcher -->
+      <section class="space-y-3 pt-2 border-t border-slate-800">
+        <h3 class="text-sm font-semibold text-slate-200">Video Source</h3>
+        <div class="grid grid-cols-2 gap-2 p-1 bg-slate-800 rounded-xl">
+          <button id="source-yt-tab" type="button" class="py-2 rounded-lg text-xs font-semibold transition cursor-pointer bg-emerald-600 text-white">YouTube Video</button>
+          <button id="source-local-tab" type="button" class="py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white">Local File (Offline)</button>
+        </div>
+
+        <!-- YouTube Source Panel -->
+        <div id="yt-source-panel" class="space-y-2">
+          <label for="yt-id-input" class="block text-xs text-slate-400">YouTube Video ID or URL</label>
+          <div class="flex gap-2">
+            <input id="yt-id-input" type="text" value="YAMYsNe7DMQ" class="flex-1 bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-sm text-white focus:outline-none focus:border-emerald-500" />
+            <button id="load-yt-btn" type="button" class="px-3.5 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-white text-sm font-semibold transition cursor-pointer">
+              Load
+            </button>
+          </div>
+        </div>
+
+        <!-- Local File Source Panel -->
+        <div id="local-source-panel" class="hidden space-y-2">
+          <label class="block text-xs text-slate-400">Choose an MP4/WebM video from your device (no splitting needed):</label>
+          <input id="local-file-input" type="file" accept="video/*" class="block w-full text-xs text-slate-300 file:mr-3 file:py-2 file:px-3.5 file:rounded-xl file:border-0 file:text-xs file:font-semibold file:bg-emerald-600 file:text-white hover:file:bg-emerald-500 cursor-pointer" />
+          <p id="local-file-name" class="text-xs text-emerald-400 hidden"></p>
+        </div>
+      </section>
+
+      <!-- Reset Defaults -->
+      <section class="pt-3 border-t border-slate-800">
+        <button id="reset-defaults-btn" type="button" class="w-full py-2.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 text-sm font-semibold transition cursor-pointer">
+          Reset All Settings to Defaults
+        </button>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Toast Message -->
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    /**
+     * Mr Tumble's Hokey Cokey — Eye-Gaze Accessible Web Game
+     * Single-file application supporting YouTube IFrame API (nocookie) and Local Video fallback.
+     */
+    (() => {
+      // =========================================================================
+      // 1. CONSTANTS & DEFAULT SETTINGS
+      // =========================================================================
+      const STORAGE_KEY = 'hokeyCokeyEyeGazeSettings_v1';
+      const DWELL_OPTIONS = [0, 0.5, 0.8, 1.0, 1.5, 2.0, 2.5];
+      const DEFAULT_SETTINGS = {
+        videoId: 'YAMYsNe7DMQ',
+        timestamps: [21, 49, 76, 104, 140],
+        dwellTime: 1.0,
+        placement: 'random', // 'random' | 'alternating' | 'left' | 'right'
+        buttonSize: 'large', // 'large' (240px) | 'xlarge' (300px)
+        soundEnabled: true
+      };
+
+      // =========================================================================
+      // 2. APPLICATION STATE
+      // =========================================================================
+      let settings = loadSettings();
+      let sourceMode = 'youtube'; // 'youtube' | 'local'
+      let ytPlayer = null;
+      let ytReady = false;
+      let isPausedForGaze = true;
+      let isActivating = false;
+      let triggeredStops = new Set();
+
+      // Placement tracking (for random max-2-consecutive & alternating)
+      let lastSide = null;
+      let consecutiveSameSide = 0;
+
+      // Dwell timer state
+      let dwellRafId = null;
+      let dwellStartTime = null;
+      const RING_RADIUS = 120;
+      const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
+
+      // Web Audio API context (initialized lazily on first user gesture)
+      let audioCtx = null;
+
+      // =========================================================================
+      // 3. DOM ELEMENTS
+      // =========================================================================
+      const ytContainer = document.getElementById('yt-container');
+      const localVideo = document.getElementById('local-video');
+      const pauseOverlay = document.getElementById('pause-overlay');
+      const gazeBtnWrapper = document.getElementById('gaze-btn-wrapper');
+      const gazePlayBtn = document.getElementById('gaze-play-btn');
+      const dwellRingProgress = document.getElementById('dwell-ring-progress');
+
+      const errorBanner = document.getElementById('error-banner');
+      const errorMessage = document.getElementById('error-message');
+      const errorOpenSettings = document.getElementById('error-open-settings');
+      const errorRetryYt = document.getElementById('error-retry-yt');
+
+      const settingsToggleBtn = document.getElementById('settings-toggle-btn');
+      const settingsDrawer = document.getElementById('settings-drawer');
+      const drawerBackdrop = document.getElementById('drawer-backdrop');
+      const closeSettingsBtn = document.getElementById('close-settings-btn');
+
+      const restartVideoBtn = document.getElementById('restart-video-btn');
+      const markTimeBtn = document.getElementById('mark-time-btn');
+      const dwellSlider = document.getElementById('dwell-slider');
+      const dwellValueLabel = document.getElementById('dwell-value-label');
+      const placementSelect = document.getElementById('placement-select');
+      const sizeSelect = document.getElementById('size-select');
+      const soundToggle = document.getElementById('sound-toggle');
+
+      const timestampsList = document.getElementById('timestamps-list');
+      const currentTimeBadge = document.getElementById('current-time-badge');
+      const addTimestampInput = document.getElementById('add-timestamp-input');
+      const addTimestampBtn = document.getElementById('add-timestamp-btn');
+
+      const sourceYtTab = document.getElementById('source-yt-tab');
+      const sourceLocalTab = document.getElementById('source-local-tab');
+      const ytSourcePanel = document.getElementById('yt-source-panel');
+      const localSourcePanel = document.getElementById('local-source-panel');
+      const ytIdInput = document.getElementById('yt-id-input');
+      const loadYtBtn = document.getElementById('load-yt-btn');
+      const localFileInput = document.getElementById('local-file-input');
+      const localFileName = document.getElementById('local-file-name');
+      const resetDefaultsBtn = document.getElementById('reset-defaults-btn');
+      const toastEl = document.getElementById('toast');
+
+      // =========================================================================
+      // 4. STORAGE & UTILITIES
+      // =========================================================================
+      function loadSettings() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return { ...DEFAULT_SETTINGS, timestamps: [...DEFAULT_SETTINGS.timestamps] };
+          const parsed = JSON.parse(raw);
+          return {
+            ...DEFAULT_SETTINGS,
+            ...parsed,
+            timestamps: Array.isArray(parsed.timestamps)
+              ? parsed.timestamps.map(Number).filter(n => !isNaN(n) && n >= 0).sort((a, b) => a - b)
+              : [...DEFAULT_SETTINGS.timestamps]
+          };
+        } catch (err) {
+          return { ...DEFAULT_SETTINGS, timestamps: [...DEFAULT_SETTINGS.timestamps] };
+        }
+      }
+
+      function saveSettings() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+        } catch (err) {
+          // Ignore storage quota errors
+        }
+      }
+
+      function formatTime(sec) {
+        const s = Math.max(0, Math.floor(sec));
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return `${m}:${rem.toString().padStart(2, '0')}`;
+      }
+
+      function parseTimeInput(str) {
+        const trimmed = str.trim();
+        if (!trimmed) return null;
+        if (trimmed.includes(':')) {
+          const parts = trimmed.split(':').map(Number);
+          if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1])) {
+            return parts[0] * 60 + parts[1];
+          }
+          return null;
+        }
+        const num = Number(trimmed);
+        return (!isNaN(num) && num >= 0) ? Math.round(num) : null;
+      }
+
+      function extractYouTubeId(input) {
+        const trimmed = input.trim();
+        if (/^[a-zA-Z0-9_-]{11}$/.test(trimmed)) return trimmed;
+        try {
+          const url = new URL(trimmed);
+          if (url.searchParams.get('v')) return url.searchParams.get('v');
+          const pathParts = url.pathname.split('/').filter(Boolean);
+          const lastPart = pathParts[pathParts.length - 1];
+          if (lastPart && /^[a-zA-Z0-9_-]{11}$/.test(lastPart)) return lastPart;
+        } catch (e) {
+          // Not a valid URL
+        }
+        return trimmed;
+      }
+
+      let toastTimer = null;
+      function showToast(msg) {
+        toastEl.textContent = msg;
+        toastEl.classList.add('show');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.classList.remove('show');
+        }, 2200);
+      }
+
+      // =========================================================================
+      // 5. WEB AUDIO API CHIME
+      // =========================================================================
+      function playChime() {
+        if (!settings.soundEnabled) return;
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          if (!audioCtx) audioCtx = new AudioContextClass();
+          if (audioCtx.state === 'suspended') audioCtx.resume();
+
+          const now = audioCtx.currentTime;
+          // Gentle two-note cheerful chime (C5 -> E5 -> G5)
+          const notes = [523.25, 659.25, 783.99];
+          notes.forEach((freq, idx) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+
+            gain.gain.setValueAtTime(0.001, now + idx * 0.06);
+            gain.gain.exponentialRampToValueAtTime(0.14, now + idx * 0.06 + 0.03);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.35);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start(now + idx * 0.06);
+            osc.stop(now + idx * 0.06 + 0.38);
+          });
+        } catch (err) {
+          // Fail silently if audio is blocked
+        }
+      }
+
+      // =========================================================================
+      // 6. BUTTON PLACEMENT & DWELL LOGIC
+      // =========================================================================
+      function chooseNextSide() {
+        const mode = settings.placement;
+        let nextSide = 'left';
+
+        if (mode === 'left') {
+          nextSide = 'left';
+        } else if (mode === 'right') {
+          nextSide = 'right';
+        } else if (mode === 'alternating') {
+          nextSide = lastSide === 'left' ? 'right' : 'left';
+        } else {
+          // Random with max 2 consecutive on the same side
+          if (consecutiveSameSide >= 2 && lastSide) {
+            nextSide = lastSide === 'left' ? 'right' : 'left';
+          } else {
+            nextSide = Math.random() < 0.5 ? 'left' : 'right';
+          }
+        }
+
+        if (nextSide === lastSide) {
+          consecutiveSameSide++;
+        } else {
+          consecutiveSameSide = 1;
+          lastSide = nextSide;
+        }
+        return nextSide;
+      }
+
+      function applyButtonSize() {
+        const sizePx = settings.buttonSize === 'xlarge' ? '300px' : '240px';
+        gazeBtnWrapper.style.setProperty('--btn-size', sizePx);
+      }
+
+      function showGazeOverlay() {
+        isPausedForGaze = true;
+        isActivating = false;
+        resetDwellRing();
+        gazeBtnWrapper.classList.remove('activating');
+
+        const side = chooseNextSide();
+        pauseOverlay.classList.remove('pos-left', 'pos-right', 'hidden-overlay');
+        pauseOverlay.classList.add(side === 'left' ? 'pos-left' : 'pos-right');
+      }
+
+      function hideGazeOverlay() {
+        isPausedForGaze = false;
+        resetDwellRing();
+        pauseOverlay.classList.add('hidden-overlay');
+      }
+
+      function resetDwellRing() {
+        if (dwellRafId) {
+          cancelAnimationFrame(dwellRafId);
+          dwellRafId = null;
+        }
+        dwellStartTime = null;
+        dwellRingProgress.style.strokeDasharray = `${RING_CIRCUMFERENCE}`;
+        dwellRingProgress.style.strokeDashoffset = `${RING_CIRCUMFERENCE}`;
+      }
+
+      function startDwell() {
+        if (!isPausedForGaze || isActivating || settings.dwellTime <= 0) return;
+        if (settingsDrawer.classList.contains('open')) return;
+
+        resetDwellRing();
+        dwellStartTime = performance.now();
+        const durationMs = settings.dwellTime * 1000;
+
+        function step(now) {
+          if (!dwellStartTime || !isPausedForGaze || isActivating) return;
+          const elapsed = now - dwellStartTime;
+          const progress = Math.min(elapsed / durationMs, 1);
+          const offset = RING_CIRCUMFERENCE * (1 - progress);
+          dwellRingProgress.style.strokeDashoffset = `${offset}`;
+
+          if (progress >= 1) {
+            triggerPlayActivation();
+          } else {
+            dwellRafId = requestAnimationFrame(step);
+          }
+        }
+        dwellRafId = requestAnimationFrame(step);
+      }
+
+      function triggerPlayActivation() {
+        if (!isPausedForGaze || isActivating) return;
+        isActivating = true;
+        resetDwellRing();
+        playChime();
+        gazeBtnWrapper.classList.add('activating');
+
+        // Brief burst animation before resuming video
+        setTimeout(() => {
+          hideGazeOverlay();
+          resumePlayback();
+        }, 280);
+      }
+
+      // =========================================================================
+      // 7. UNIFIED VIDEO PLAYER CONTROLS (YOUTUBE + LOCAL)
+      // =========================================================================
+      function getCurrentPlaybackTime() {
+        if (sourceMode === 'local') {
+          return localVideo.currentTime || 0;
+        }
+        if (ytPlayer && ytReady && typeof ytPlayer.getCurrentTime === 'function') {
+          return ytPlayer.getCurrentTime() || 0;
+        }
+        return 0;
+      }
+
+      function isCurrentlyPlaying() {
+        if (sourceMode === 'local') {
+          return !localVideo.paused && !localVideo.ended;
+        }
+        if (ytPlayer && ytReady && typeof ytPlayer.getPlayerState === 'function') {
+          return ytPlayer.getPlayerState() === YT.PlayerState.PLAYING;
+        }
+        return false;
+      }
+
+      function pausePlayback() {
+        if (sourceMode === 'local') {
+          localVideo.pause();
+        } else if (ytPlayer && ytReady && typeof ytPlayer.pauseVideo === 'function') {
+          ytPlayer.pauseVideo();
+        }
+      }
+
+      function resumePlayback() {
+        if (sourceMode === 'local') {
+          if (localVideo.ended) {
+            localVideo.currentTime = 0;
+            triggeredStops.clear();
+          }
+          localVideo.play().catch(() => {});
+        } else if (ytPlayer && ytReady && typeof ytPlayer.playVideo === 'function') {
+          const state = ytPlayer.getPlayerState();
+          if (state === YT.PlayerState.ENDED) {
+            triggeredStops.clear();
+            ytPlayer.seekTo(0, true);
+          }
+          ytPlayer.playVideo();
+        }
+      }
+
+      function restartVideo() {
+        triggeredStops.clear();
+        if (sourceMode === 'local') {
+          localVideo.pause();
+          localVideo.currentTime = 0;
+        } else if (ytPlayer && ytReady) {
+          ytPlayer.pauseVideo();
+          ytPlayer.seekTo(0, true);
+        }
+        showGazeOverlay();
+        showToast('Video restarted');
+      }
+
+      // =========================================================================
+      // 8. PAUSE-TIMESTAMP MONITOR LOOP
+      // =========================================================================
+      function checkTimestampsLoop() {
+        const currentTime = getCurrentPlaybackTime();
+        currentTimeBadge.textContent = formatTime(currentTime);
+
+        if (!isPausedForGaze && isCurrentlyPlaying()) {
+          for (let i = 0; i < settings.timestamps.length; i++) {
+            const stopTime = settings.timestamps[i];
+            if (!triggeredStops.has(stopTime) && currentTime >= stopTime && currentTime < stopTime + 2.5) {
+              triggeredStops.add(stopTime);
+              pausePlayback();
+              showGazeOverlay();
+              break;
+            }
+          }
+        }
+        requestAnimationFrame(checkTimestampsLoop);
+      }
+
+      // =========================================================================
+      // 9. YOUTUBE IFRAME API INTEGRATION
+      // =========================================================================
+      function loadYouTubeAPI() {
+        if (window.YT && window.YT.Player) {
+          initYouTubePlayer();
+          return;
+        }
+        const tag = document.createElement('script');
+        tag.src = 'https://www.youtube.com/iframe_api';
+        tag.onerror = () => {
+          showYouTubeError('Could not connect to YouTube. Check your internet connection or load a local video file.');
+        };
+        document.head.appendChild(tag);
+
+        // Fallback timeout if YouTube script is blocked
+        setTimeout(() => {
+          if (sourceMode === 'youtube' && !ytReady) {
+            showYouTubeError('YouTube took too long to load. You can retry or switch to a Local Video File in Caregiver Settings.');
+          }
+        }, 10000);
+      }
+
+      window.onYouTubeIframeAPIReady = function () {
+        initYouTubePlayer();
+      };
+
+      function initYouTubePlayer() {
+        hideYouTubeError();
+        if (ytPlayer) {
+          try {
+            ytPlayer.destroy();
+          } catch (e) {}
+          ytPlayer = null;
+          ytReady = false;
+        }
+
+        ytContainer.innerHTML = '<div id="yt-player"></div>';
+
+        ytPlayer = new YT.Player('yt-player', {
+          host: 'https://www.youtube-nocookie.com',
+          videoId: settings.videoId,
+          playerVars: {
+            controls: 0,
+            modestbranding: 1,
+            rel: 0,
+            iv_load_policy: 3,
+            playsinline: 1,
+            disablekb: 1,
+            fs: 0
+          },
+          events: {
+            onReady: () => {
+              ytReady = true;
+              hideYouTubeError();
+              triggeredStops.clear();
+              showGazeOverlay();
+            },
+            onStateChange: (event) => {
+              if (event.data === YT.PlayerState.ENDED) {
+                triggeredStops.clear();
+                showGazeOverlay();
+              }
+            },
+            onError: (event) => {
+              const code = event.data;
+              let msg = 'This YouTube video could not be played.';
+              if (code === 101 || code === 150) {
+                msg = 'Embedding is restricted for this video on this network. Please use the Local Video File option in Caregiver Settings.';
+              } else if (code === 100) {
+                msg = 'Video not found. Please check the Video ID in Caregiver Settings.';
+              }
+              showYouTubeError(msg);
+            }
+          }
+        });
+      }
+
+      function showYouTubeError(msg) {
+        errorMessage.textContent = msg;
+        errorBanner.classList.remove('hidden');
+      }
+
+      function hideYouTubeError() {
+        errorBanner.classList.add('hidden');
+      }
+
+      // =========================================================================
+      // 10. LOCAL VIDEO EVENTS
+      // =========================================================================
+      localVideo.addEventListener('ended', () => {
+        triggeredStops.clear();
+        showGazeOverlay();
+      });
+
+      function switchToSource(mode) {
+        sourceMode = mode;
+        if (mode === 'youtube') {
+          sourceYtTab.className = 'py-2 rounded-lg text-xs font-semibold transition cursor-pointer bg-emerald-600 text-white';
+          sourceLocalTab.className = 'py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white';
+          ytSourcePanel.classList.remove('hidden');
+          localSourcePanel.classList.add('hidden');
+
+          localVideo.pause();
+          localVideo.style.display = 'none';
+          ytContainer.style.display = 'block';
+          triggeredStops.clear();
+          if (!ytPlayer) initYouTubePlayer();
+          showGazeOverlay();
+        } else {
+          sourceLocalTab.className = 'py-2 rounded-lg text-xs font-semibold transition cursor-pointer bg-emerald-600 text-white';
+          sourceYtTab.className = 'py-2 rounded-lg text-xs font-semibold transition cursor-pointer text-slate-300 hover:text-white';
+          localSourcePanel.classList.remove('hidden');
+          ytSourcePanel.classList.add('hidden');
+
+          hideYouTubeError();
+          if (ytPlayer && ytReady) ytPlayer.pauseVideo();
+          ytContainer.style.display = 'none';
+          localVideo.style.display = 'block';
+          triggeredStops.clear();
+          showGazeOverlay();
+        }
+      }
+
+      // =========================================================================
+      // 11. CAREGIVER SETTINGS UI & EVENTS
+      // =========================================================================
+      function renderTimestamps() {
+        timestampsList.innerHTML = '';
+        if (settings.timestamps.length === 0) {
+          timestampsList.innerHTML = '<span class="text-xs text-slate-500 italic">No pause stops set.</span>';
+          return;
+        }
+
+        settings.timestamps.forEach((sec) => {
+          const chip = document.createElement('div');
+          chip.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-xs font-mono text-slate-200';
+          chip.innerHTML = `
+            <span>${formatTime(sec)}</span>
+            <button type="button" class="text-slate-400 hover:text-rose-400 transition cursor-pointer ml-0.5" aria-label="Remove ${formatTime(sec)}">&times;</button>
+          `;
+          chip.querySelector('button').addEventListener('click', () => {
+            settings.timestamps = settings.timestamps.filter(t => t !== sec);
+            saveSettings();
+            renderTimestamps();
+          });
+          timestampsList.appendChild(chip);
+        });
+      }
+
+      function addTimestamp(sec) {
+        if (sec === null || isNaN(sec) || sec < 0) return;
+        const rounded = Math.round(sec);
+        if (!settings.timestamps.includes(rounded)) {
+          settings.timestamps.push(rounded);
+          settings.timestamps.sort((a, b) => a - b);
+          saveSettings();
+          renderTimestamps();
+          showToast(`Added pause at ${formatTime(rounded)}`);
+        } else {
+          showToast(`Pause at ${formatTime(rounded)} already exists`);
+        }
+      }
+
+      function syncSettingsUI() {
+        const dwellIdx = DWELL_OPTIONS.indexOf(settings.dwellTime);
+        dwellSlider.value = dwellIdx >= 0 ? dwellIdx : 3;
+        dwellValueLabel.textContent = settings.dwellTime === 0 ? 'Off (Click-only)' : `${settings.dwellTime.toFixed(1)}s`;
+
+        placementSelect.value = settings.placement;
+        sizeSelect.value = settings.buttonSize;
+        soundToggle.checked = settings.soundEnabled;
+        ytIdInput.value = settings.videoId;
+
+        applyButtonSize();
+        renderTimestamps();
+      }
+
+      function openDrawer() {
+        settingsDrawer.classList.add('open');
+        drawerBackdrop.classList.add('open');
+        resetDwellRing();
+      }
+
+      function closeDrawer() {
+        settingsDrawer.classList.remove('open');
+        drawerBackdrop.classList.remove('open');
+      }
+
+      // Gaze Play Button Events (Dual activation: Hover Dwell + Direct Click/Tap)
+      gazeBtnWrapper.addEventListener('pointerenter', () => startDwell());
+      gazeBtnWrapper.addEventListener('pointerleave', () => resetDwellRing());
+      gazePlayBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        triggerPlayActivation();
+      });
+
+      // Drawer Toggle Events
+      settingsToggleBtn.addEventListener('click', openDrawer);
+      closeSettingsBtn.addEventListener('click', closeDrawer);
+      drawerBackdrop.addEventListener('click', closeDrawer);
+
+      // Error Banner Actions
+      errorOpenSettings.addEventListener('click', () => {
+        switchToSource('local');
+        openDrawer();
+      });
+      errorRetryYt.addEventListener('click', () => {
+        initYouTubePlayer();
+      });
+
+      // Settings Controls
+      restartVideoBtn.addEventListener('click', () => {
+        restartVideo();
+        closeDrawer();
+      });
+
+      markTimeBtn.addEventListener('click', () => {
+        const t = Math.floor(getCurrentPlaybackTime());
+        addTimestamp(t);
+      });
+
+      dwellSlider.addEventListener('input', () => {
+        const val = DWELL_OPTIONS[Number(dwellSlider.value)];
+        settings.dwellTime = val;
+        dwellValueLabel.textContent = val === 0 ? 'Off (Click-only)' : `${val.toFixed(1)}s`;
+        saveSettings();
+      });
+
+      placementSelect.addEventListener('change', () => {
+        settings.placement = placementSelect.value;
+        saveSettings();
+        if (isPausedForGaze) showGazeOverlay();
+      });
+
+      sizeSelect.addEventListener('change', () => {
+        settings.buttonSize = sizeSelect.value;
+        applyButtonSize();
+        saveSettings();
+      });
+
+      soundToggle.addEventListener('change', () => {
+        settings.soundEnabled = soundToggle.checked;
+        saveSettings();
+        if (settings.soundEnabled) playChime();
+      });
+
+      addTimestampBtn.addEventListener('click', () => {
+        const parsed = parseTimeInput(addTimestampInput.value);
+        if (parsed !== null) {
+          addTimestamp(parsed);
+          addTimestampInput.value = '';
+        } else {
+          showToast('Enter seconds (e.g. 49) or mm:ss (e.g. 1:16)');
+        }
+      });
+
+      addTimestampInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') addTimestampBtn.click();
+      });
+
+      sourceYtTab.addEventListener('click', () => switchToSource('youtube'));
+      sourceLocalTab.addEventListener('click', () => switchToSource('local'));
+
+      loadYtBtn.addEventListener('click', () => {
+        const newId = extractYouTubeId(ytIdInput.value);
+        if (!newId) return;
+        settings.videoId = newId;
+        ytIdInput.value = newId;
+        saveSettings();
+        switchToSource('youtube');
+        initYouTubePlayer();
+        showToast('Loaded YouTube video');
+      });
+
+      localFileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        localVideo.src = url;
+        localFileName.textContent = `Loaded: ${file.name}`;
+        localFileName.classList.remove('hidden');
+        switchToSource('local');
+        showToast('Local video ready');
+        closeDrawer();
+      });
+
+      resetDefaultsBtn.addEventListener('click', () => {
+        settings = { ...DEFAULT_SETTINGS, timestamps: [...DEFAULT_SETTINGS.timestamps] };
+        saveSettings();
+        syncSettingsUI();
+        if (sourceMode === 'youtube') initYouTubePlayer();
+        showToast('Settings reset to defaults');
+      });
+
+      // Keyboard Shortcuts for Caregivers ('S' = Settings, 'M' = Mark current time)
+      document.addEventListener('keydown', (e) => {
+        if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+        const key = e.key.toLowerCase();
+        if (key === 's') {
+          if (settingsDrawer.classList.contains('open')) {
+            closeDrawer();
+          } else {
+            openDrawer();
+          }
+        } else if (key === 'm') {
+          const t = Math.floor(getCurrentPlaybackTime());
+          addTimestamp(t);
+        } else if (key === 'escape' && settingsDrawer.classList.contains('open')) {
+          closeDrawer();
+        }
+      });
+
+      // =========================================================================
+      // 12. INITIALIZE APP
+      // =========================================================================
+      resetDwellRing();
+      syncSettingsUI();
+      showGazeOverlay();
+      loadYouTubeAPI();
+      requestAnimationFrame(checkTimestampsLoop);
+    })();
+  </script>
+</body>
+</html>
